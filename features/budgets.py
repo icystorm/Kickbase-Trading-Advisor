@@ -25,14 +25,12 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     total_login_bonus = sum(entry.get("data", {}).get("bn", 0) for entry in login_bonus)
 
     total_achievement_bonus = 0
-    n_achievement_entries = len(achievement_bonus)
     for item in achievement_bonus:
         try:
             a_id = item.get("data", {}).get("t")
             if a_id is None:
                 continue
             amount, reward = get_achievement_reward(token, league_id, a_id)
-            print(f"[debug] achievement {a_id}: amount={amount}, reward={reward}, product={amount * reward}")
             # Each feed entry is one payout of 'reward'. 'amount' is how often this
             # achievement was reached in total, so multiplying by it counted payouts repeatedly.
             total_achievement_bonus += reward
@@ -84,8 +82,6 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
             print(f"Warning: Skipping invalid activity row {row}: {e}")
 
     budget_df = pd.DataFrame(list(budgets.items()), columns=["User", "Budget"])
-    debug_df = budget_df.rename(columns={"Budget": "after_trades"}).copy()
-    debug_df["trade_balance"] = debug_df["after_trades"] - start_budget
 
     # Merge performance bonuses
     budget_df = budget_df.merge(
@@ -95,7 +91,6 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
         how="left"
     ).drop(columns=["name"], errors="ignore")
 
-    debug_df = debug_df.merge(budget_df[["User", "point_bonus"]], on="User", how="left")
     budget_df["Budget"] = budget_df["Budget"] + budget_df["point_bonus"].fillna(0)
     budget_df.drop(columns=["point_bonus"], inplace=True, errors="ignore")
 
@@ -109,13 +104,6 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     for user in budget_df["User"]:
         achievement_bonus = calc_achievement_bonus_by_points(token, league_id, user, total_achievement_bonus)
         budget_df.loc[budget_df["User"] == user, "Budget"] += achievement_bonus
-        debug_df.loc[debug_df["User"] == user, "achievement_bonus"] = achievement_bonus
-
-    debug_df["login_bonus"] = total_login_bonus
-    debug_df["calculated_budget"] = budget_df["Budget"].values
-    print(f"[debug] start_budget={start_budget}, trades counted={len(activities_df)}, login entries={len(login_bonus)}, achievement entries={n_achievement_entries}")
-    print("[debug] budget breakdown before syncing own budget:")
-    print(debug_df.to_string())
 
     # Sync with own actual budget
     try:
