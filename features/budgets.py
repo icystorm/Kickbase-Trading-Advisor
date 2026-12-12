@@ -31,7 +31,9 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
             if a_id is None:
                 continue
             amount, reward = get_achievement_reward(token, league_id, a_id)
-            total_achievement_bonus += amount * reward
+            # Each feed entry is one payout of 'reward'. 'amount' is how often this
+            # achievement was reached in total, so multiplying by it counted payouts repeatedly.
+            total_achievement_bonus += reward
         except Exception as e:
             print(f"Warning: Failed to process achievement bonus {item}: {e}")
 
