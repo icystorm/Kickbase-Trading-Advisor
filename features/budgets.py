@@ -5,7 +5,6 @@ from kickbase_api.league import (
 )
 from kickbase_api.manager import (
     get_managers,
-    get_manager_performance,
     get_manager_info,
 )
 from kickbase_api.others import get_achievement_reward
@@ -25,17 +24,24 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     total_login_bonus = sum(entry.get("data", {}).get("bn", 0) for entry in login_bonus)
 
     total_achievement_bonus = 0
+    unknown_achievement_count = 0
     for item in achievement_bonus:
         try:
             a_id = item.get("data", {}).get("t")
             if a_id is None:
                 continue
             amount, reward = get_achievement_reward(token, league_id, a_id)
+            if amount is None or reward is None:
+                unknown_achievement_count += 1
+                continue
             # Each feed entry is one payout of 'reward'. 'amount' is how often this
             # achievement was reached in total, so multiplying by it counted payouts repeatedly.
             total_achievement_bonus += reward
         except Exception as e:
             print(f"Warning: Failed to process achievement bonus {item}: {e}")
+
+    if unknown_achievement_count:
+        print(f"Warning: {unknown_achievement_count} achievement events have no Euro reward in the API; excluded from budget estimates.")
 
     # Manager performances
     try:
@@ -43,18 +49,19 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     except Exception as e:
         raise RuntimeError(f"Failed to fetch managers: {e}")
 
+    # Current-season points come from the league ranking (sp), so no hard-coded season ID is needed
+    ranking_points = dict(get_league_ranking(token, league_id))
     performances = []
-    for manager in managers:
+    for manager_name, manager_id in managers:
         try:
-            manager_name, manager_id = manager
             info = get_manager_info(token, league_id, manager_id)
-            team_value = info.get("tv", 0)
-
-            perf = get_manager_performance(token, league_id, manager_id, manager_name)
-            perf["Team Value"] = team_value
-            performances.append(perf)
+            points = ranking_points.get(manager_name)
+            if points is None:
+                print(f"Warning: No season points found for {manager_name}; using zero")
+                points = 0
+            performances.append({"name": manager_name, "tp": points, "Team Value": info.get("tv", 0)})
         except Exception as e:
-            print(f"Warning: Skipping manager {manager}: {e}")
+            print(f"Warning: Skipping manager {(manager_name, manager_id)}: {e}")
 
     perf_df = pd.DataFrame(performances)
     if not perf_df.empty:

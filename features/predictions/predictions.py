@@ -1,3 +1,4 @@
+from features.predictions.availability import get_current_availability
 from kickbase_api.league import get_league_players_on_market
 from kickbase_api.user import get_players_in_squad
 from datetime import datetime, timedelta
@@ -55,8 +56,14 @@ def join_current_squad(token, league_id, today_df_results):
     # Rename "mv_x" to "mv" for better understanding
     squad_df = squad_df.rename(columns={"mv_x": "mv"})
 
+    # Current injury / suspension status straight from Kickbase (read-only)
+    squad_df = squad_df.merge(
+        get_current_availability(token, squad_df["player_id"]), on="player_id", how="left"
+    )
+    squad_df["availability_status"] = squad_df["availability_status"].fillna("Unbekannt")
+
     # Keep only relevant columns
-    squad_df = squad_df[["last_name", "team_name", "mv", "mv_change_yesterday", "predicted_mv_target", "s_11_prob"]]
+    squad_df = squad_df[["last_name", "team_name", "mv", "mv_change_yesterday", "predicted_mv_target", "s_11_prob", "availability_status"]]
 
     return squad_df 
 
@@ -101,7 +108,14 @@ def join_current_market(token, league_id, today_df_results):
     # Rename mv_change_1d to mv_change_yesterday for better understanding
     bid_df = bid_df.rename(columns={"mv_change_1d": "mv_change_yesterday"})
 
+    # Current injury / suspension status straight from Kickbase (read-only),
+    # fetched only for the players that remain after filtering
+    bid_df = bid_df.merge(
+        get_current_availability(token, bid_df["player_id"]), on="player_id", how="left"
+    )
+    bid_df["availability_status"] = bid_df["availability_status"].fillna("Unbekannt")
+
     # Keep only relevant columns
-    bid_df = bid_df[["last_name", "team_name", "mv", "mv_change_yesterday", "predicted_mv_target", "s_11_prob", "hours_to_exp", "expiring_today"]]
+    bid_df = bid_df[["last_name", "team_name", "mv", "listing_price", "mv_change_yesterday", "predicted_mv_target", "s_11_prob", "availability_status", "hours_to_exp", "expiring_today"]]
 
     return bid_df
