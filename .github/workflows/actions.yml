@@ -2,7 +2,7 @@ name: Run Daily Predictions
 
 on:
   schedule:
-    - cron: '30 21 * * *'  # Runs every day at 22:30 UTC
+    - cron: '30 21 * * *'  # 21:30 UTC = 22:30 in Germany in winter, 23:30 in summer
   workflow_dispatch:
 
 jobs:
@@ -15,7 +15,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.13'
 
       - name: Install dependencies
         run: |

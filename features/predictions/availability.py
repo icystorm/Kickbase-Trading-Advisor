@@ -5,7 +5,7 @@ Read-only player availability flags from Kickbase player detail responses.
 The source is Kickbase's own status code (st), not a medical diagnosis
 or a verified prediction that the player will start.
 """
-import math
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from kickbase_api.config import BASE_URL, get_json_with_token
 
@@ -46,9 +46,10 @@ def get_current_availability(token, player_ids, competition_id=1):
 
     Individual failures are marked unknown and do not stop the predictions.
     """
-    rows = []
     unique_ids = pd.to_numeric(pd.Series(list(player_ids)), errors="coerce").dropna()
-    for player_id in unique_ids.astype("int64").drop_duplicates():
+    unique_ids = unique_ids.astype("int64").drop_duplicates()
+
+    def fetch(player_id):
         item = {
             "player_id": str(int(player_id)),
             "availability_status": "Unbekannt",
@@ -74,7 +75,11 @@ def get_current_availability(token, player_ids, competition_id=1):
             item["availability_note"] = str(note).strip() if isinstance(note, str) and note.strip() else None
         except Exception as exc:
             print(f"Availability unavailable for player {int(player_id)}: {type(exc).__name__}")
-        rows.append(item)
+        return item
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        rows = list(executor.map(fetch, unique_ids))
+
     result = pd.DataFrame(rows, columns=[
         "player_id", "availability_status", "availability_note", "availability_code"
     ])

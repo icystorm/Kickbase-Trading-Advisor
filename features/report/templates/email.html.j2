@@ -1,0 +1,58 @@
+{% set up, down, muted, text = '#41d98d', '#ff7a8e', '#a4abbd', '#f3f5f9' %}
+{% set font = "font-family:'Arial Narrow',Roboto,Helvetica,Arial,sans-serif;" %}
+{% macro colour(v) %}{{ up if v > 0 else (down if v < 0 else muted) }}{% endmacro %}
+{% macro heading(title, sub) %}
+<tr><td style="padding:26px 18px 10px;{{ font }}"><h2 style="margin:0;font-size:21px;line-height:26px;color:{{ text }};">{{ title }}</h2><p style="margin:2px 0 0;font-size:15px;line-height:20px;color:{{ muted }};">{{ sub }}</p></td></tr>
+{% endmacro %}
+{% macro row(p, second) %}
+<tr><td style="padding:0 10px 2px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#20242f" style="background:#20242f;"><tr>
+<td width="46" style="padding:11px 0 11px 12px;{{ font }}font-size:14px;font-weight:bold;color:{{ {'TW':'#ffc24b','ABW':'#6fb7ff','MF':'#c7a2ff','ANG':'#ff8d62'}.get(p.position, muted) }};">{{ p.position }}</td>
+<td style="padding:11px 6px;{{ font }}"><span style="font-size:17px;line-height:22px;font-weight:bold;color:{{ text }};">{{ p.name }}</span><br><span style="font-size:14px;line-height:19px;color:{{ muted }};">{{ p.team }}{% if p.health == 'out' %}, <span style="color:#ffc24b;">{{ p.status }}</span>{% endif %}<br>{{ second }}</span></td>
+<td align="right" style="padding:11px 12px 11px 4px;{{ font }}white-space:nowrap;vertical-align:top;"><span style="font-size:18px;line-height:22px;font-weight:bold;color:{{ colour(p.forecast) }};">{{ p.forecast|money(true) }}</span><br><span style="font-size:14px;line-height:19px;color:{{ muted }};">{{ p.forecast_pct|percent }}</span></td>
+</tr></table></td></tr>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="de">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>KickAdvisor</title></head>
+<body bgcolor="#171a23" style="margin:0;padding:0;background:#171a23;">
+{% set tips = r.market|selectattr('tip')|list %}
+{% set falling = r.squad|sort(attribute='forecast') %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#171a23" style="background:#171a23;"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;">
+<tr><td height="5" bgcolor="#ff5a1f" style="height:5px;font-size:0;line-height:0;background:#ff5a1f;">&nbsp;</td></tr>
+<tr><td style="padding:20px 18px 14px;{{ font }}">
+<h1 style="margin:0;font-size:24px;line-height:29px;color:{{ text }};">Dein Kader: <span style="color:{{ colour(r.squad_forecast) }};">{{ r.squad_forecast|money(true) }}</span></h1>
+<p style="margin:4px 0 0;font-size:15px;line-height:20px;color:{{ muted }};">Prognose für das Update am {{ r.next_update|clock }}. Marktwerte vom {{ r.data_date|day }}</p>
+</td></tr>
+{% if r.failed %}<tr><td style="padding:0 18px 12px;{{ font }}font-size:15px;line-height:20px;color:#ffc24b;">Kickbase hat diese Daten nicht geliefert: {{ r.failed|join(', ') }}.</td></tr>{% endif %}
+<tr><td style="padding:0 10px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#2c3140" style="background:#2c3140;"><tr>
+{% for label, value in ([('Kontostand', r.own.budget), ('Verfügbar', r.own.available)] if r.own else []) + [('Kaderwert', r.squad_value)] %}
+<td style="padding:11px 12px;{{ font }}font-size:14px;line-height:18px;color:{{ muted }};">{{ label }}<br><span style="font-size:18px;line-height:24px;font-weight:bold;color:{{ text }};white-space:nowrap;">{{ value|money }}</span></td>
+{% endfor %}
+</tr></table></td></tr>
+
+{{ heading('Kauftipps', 'Fitte Spieler auf dem Markt, deren Wert steigen dürfte' if tips else 'Gerade steht kein fitter Spieler mit steigender Prognose auf dem Markt.') }}
+{% for p in tips[:10] %}
+{% set offer = 'Preis ' ~ p.price|money ~ (', bis ' ~ p.expires_at|weekday if p.expires_at else '') %}
+{{ row(p, offer) }}
+{% endfor %}
+{% if tips|length > 10 %}<tr><td style="padding:8px 18px 0;{{ font }}font-size:15px;color:{{ muted }};">{{ tips|length - 10 }} weitere stehen in der angehängten Übersicht.</td></tr>{% endif %}
+
+{{ heading('Dein Kader', 'Größter Verlust zuerst' if r.squad else 'Für deinen Kader liegen keine Daten vor.') }}
+{% for p in falling %}
+{{ row(p, 'Marktwert ' ~ p.mv|money) }}
+{% endfor %}
+
+{{ heading('Manager', 'So viel kann jeder höchstens ausgeben. Nur dein Kontostand ist exakt.' if r.managers else 'Für die Manager liegen keine Daten vor.') }}
+{% if r.managers %}<tr><td style="padding:0 10px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+{% for m in r.managers %}
+{% set bg = '#2c3140' if m.own else '#20242f' %}
+<tr><td bgcolor="{{ bg }}" style="background:{{ bg }};padding:9px 12px;border-bottom:2px solid #171a23;{{ font }}font-size:16px;line-height:21px;color:{{ text }};"><b>{{ m.name }}{{ ' (du)' if m.own }}</b><br><span style="font-size:14px;color:{{ muted }};">Konto {{ m.budget|money }}, Teamwert {{ m.team_value|money }}</span></td>
+<td bgcolor="{{ bg }}" align="right" style="background:{{ bg }};padding:9px 12px;border-bottom:2px solid #171a23;{{ font }}font-size:17px;font-weight:bold;color:{{ text }};white-space:nowrap;">{{ m.available|money }}</td></tr>
+{% endfor %}
+</table></td></tr>{% endif %}
+
+<tr><td style="padding:22px 18px 30px;{{ font }}font-size:14px;line-height:20px;color:{{ muted }};">Im Anhang findest du die ganze Übersicht mit Verläufen, Filtern und allen Spielern auf dem Markt. Öffne sie im Browser.<br><br>Erstellt mit einem Fork des <a href="https://github.com/LennardFe/Kickbase-Trading-Advisor" style="color:{{ text }};">Kickbase Trading Advisor</a>. Gehört nicht zu Kickbase.</td></tr>
+</table></td></tr></table>
+</body>
+</html>

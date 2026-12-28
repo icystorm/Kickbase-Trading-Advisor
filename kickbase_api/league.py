@@ -17,10 +17,8 @@ def get_league_id(token, league_name):
     # If no exact match found, fall back to the first available league
     if not selected_league:
         fallback_league = league_infos[0]
-        print(
-            f"Warning: No league found with name '{league_name}'. "
-            f"Falling back to the first available league: '{fallback_league['name']}'"
-        )
+        # No names here: Actions logs of a public repository can be read by others
+        print("Warning: No league matches league_name. Falling back to your first league.")
         return fallback_league["id"]
 
     return selected_league[0]["id"]
@@ -81,6 +79,8 @@ def get_league_players_on_market(token, league_id):
             "exp": player.get("exs"),
             # Actual asking price, distinct from market value.
             "listing_price": player.get("prc"),
+            # Set when another manager is selling, empty for players sold by Kickbase
+            "seller": (player.get("u") or {}).get("n") if isinstance(player.get("u"), dict) else None,
         })
 
     return result
