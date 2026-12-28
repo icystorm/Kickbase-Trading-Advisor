@@ -18,7 +18,8 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     except Exception as e:
         raise RuntimeError(f"Failed to fetch activities: {e}")
 
-    activities_df = pd.DataFrame(activities)
+    # Fixed columns, so a league without any transfer yet does not break the calculation
+    activities_df = pd.DataFrame(activities, columns=["byr", "slr", "pi", "pn", "tid", "trp"])
 
     # Bonuses
     total_login_bonus = sum(entry.get("data", {}).get("bn", 0) for entry in login_bonus)
@@ -38,7 +39,7 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
             # achievement was reached in total, so multiplying by it counted payouts repeatedly.
             total_achievement_bonus += reward
         except Exception as e:
-            print(f"Warning: Failed to process achievement bonus {item}: {e}")
+            print(f"Warning: Failed to process one achievement bonus: {type(e).__name__}")
 
     if unknown_achievement_count:
         print(f"Warning: {unknown_achievement_count} achievement events have no Euro reward in the API; excluded from budget estimates.")
@@ -50,30 +51,28 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
         raise RuntimeError(f"Failed to fetch managers: {e}")
 
     # Current-season points come from the league ranking (sp), so no hard-coded season ID is needed
-    ranking_points = dict(get_league_ranking(token, league_id))
+    ranking = get_league_ranking(token, league_id)
+    ranking_points = dict(ranking)
     performances = []
     for manager_name, manager_id in managers:
         try:
-            info = get_manager_info(token, league_id, manager_id)
-            points = ranking_points.get(manager_name)
-            if points is None:
-                print(f"Warning: No season points found for {manager_name}; using zero")
-                points = 0
-            performances.append({"name": manager_name, "tp": points, "Team Value": info.get("tv", 0)})
+            team_value = get_manager_info(token, league_id, manager_id).get("tv", 0)
         except Exception as e:
-            print(f"Warning: Skipping manager {(manager_name, manager_id)}: {e}")
+            print(f"Warning: Team value missing for one manager: {type(e).__name__}")
+            team_value = None
+        performances.append({
+            "name": manager_name,
+            "Points": ranking_points.get(manager_name) or 0,
+            "Team Value": team_value,
+        })
 
-    perf_df = pd.DataFrame(performances)
-    if not perf_df.empty:
-        perf_df["point_bonus"] = perf_df["tp"].fillna(0) * 1000
-    else:
-        perf_df["name"] = []
-        perf_df["point_bonus"] = []
-        perf_df["Team Value"] = []
+    perf_df = pd.DataFrame(performances, columns=["name", "Points", "Team Value"])
+    perf_df["point_bonus"] = perf_df["Points"] * 1000
 
     # Initial budgets from activities
-    budgets = {user: start_budget for user in set(activities_df["byr"].dropna().unique())
-                                          .union(set(activities_df["slr"].dropna().unique()))}
+    # Every current manager gets a row, also those who have not traded yet
+    traders = set(activities_df["byr"].dropna()) | set(activities_df["slr"].dropna())
+    budgets = {user: start_budget for user in traders | set(perf_df["name"])}
 
     for _, row in activities_df.iterrows():
         byr, slr, trp = row.get("byr"), row.get("slr"), row.get("trp", 0)
@@ -85,18 +84,13 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
             elif pd.notna(byr) and pd.notna(slr):
                 budgets[byr] -= trp
                 budgets[slr] += trp
-        except KeyError as e:
-            print(f"Warning: Skipping invalid activity row {row}: {e}")
+        except KeyError:
+            print("Warning: Skipping invalid activity row")
 
     budget_df = pd.DataFrame(list(budgets.items()), columns=["User", "Budget"])
 
-    # Merge performance bonuses
-    budget_df = budget_df.merge(
-        perf_df[["name", "point_bonus", "Team Value"]],
-        left_on="User",
-        right_on="name",
-        how="left"
-    ).drop(columns=["name"], errors="ignore")
+    # Merge performance bonuses; managers who left the league are dropped here
+    budget_df = budget_df.merge(perf_df, left_on="User", right_on="name", how="inner").drop(columns=["name"])
 
     budget_df["Budget"] = budget_df["Budget"] + budget_df["point_bonus"].fillna(0)
     budget_df.drop(columns=["point_bonus"], inplace=True, errors="ignore")
@@ -108,19 +102,19 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     budget_df["Budget"] = budget_df["Budget"].astype(float)
 
     # add total achievement bonus based on anchor value and current ranking (estimation approach)
+    own_username = get_username(token)
     for user in budget_df["User"]:
-        achievement_bonus = calc_achievement_bonus_by_points(token, league_id, user, total_achievement_bonus)
+        achievement_bonus = calc_achievement_bonus_by_points(ranking, own_username, user, total_achievement_bonus)
         budget_df.loc[budget_df["User"] == user, "Budget"] += achievement_bonus
 
     # Sync with own actual budget
     try:
         own_budget = get_budget(token, league_id)
-        own_username = get_username(token)
         mask = budget_df["User"] == own_username
         if not budget_df.loc[mask, "Budget"].eq(own_budget).all():
             budget_df.loc[mask, "Budget"] = own_budget
     except Exception as e:
-        print(f"Warning: Could not sync own budget: {e}")
+        print(f"Warning: Could not sync own budget: {type(e).__name__}")
 
     # TODO check if this also applies if the user has positiv budget, currently only tested with negative budget
     budget_df["Max Negative"] = (budget_df["Team Value"].fillna(0) + budget_df["Budget"]) * -0.33
@@ -128,15 +122,16 @@ def calc_manager_budgets(token, league_id, league_start_date, start_budget):
     # Calculate available budget
     budget_df["Available Budget"] = (budget_df["Max Negative"].fillna(0) - budget_df["Budget"]) * -1
 
-    # Sort by available budget ascending
+    budget_df["Own"] = budget_df["User"] == own_username
+
+    # Sort by available budget descending
     budget_df.sort_values("Available Budget", ascending=False, inplace=True, ignore_index=True)
 
     return budget_df
 
-def calc_achievement_bonus_by_points(token, league_id, username, anchor_achievement_bonus):
+def calc_achievement_bonus_by_points(ranking, anchor_user, username, anchor_achievement_bonus):
     """Estimate achievement bonus for a user based on their total points compared to anchor user."""
 
-    ranking = get_league_ranking(token, league_id)
     ranking_df = pd.DataFrame(ranking, columns=["Name", "Total Points"])
 
     # Total number of users
@@ -144,8 +139,7 @@ def calc_achievement_bonus_by_points(token, league_id, username, anchor_achievem
     if num_users == 0:
         return 0
 
-    # Get anchor user's name and points
-    anchor_user = get_username(token)
+    # Get anchor user's points
     anchor_row = ranking_df[ranking_df["Name"] == anchor_user]
     if anchor_row.empty:
         return 0

@@ -1,0 +1,365 @@
+{% macro fact(label, value, cls='') %}
+<div><dt>{{ label }}</dt><dd class="{{ cls }}">{{ value }}</dd></div>
+{% endmacro %}
+
+{% macro player(p, market) %}
+<details class="player" data-pos="{{ p.position }}" data-health="{{ p.health }}" data-forecast="{{ p.forecast }}"
+  data-pct="{{ p.forecast_pct }}" data-mv="{{ p.mv }}" data-name="{{ (p.first_name ~ ' ' ~ p.name ~ ' ' ~ p.team)|lower }}"
+  {% if market %}data-price="{{ p.price or '' }}" data-expires="{{ p.expires_at or '' }}" data-own="{{ 1 if p.own else 0 }}"{% endif %}>
+  <summary>
+    <span class="pos pos-{{ p.position|lower }}">{{ p.position }}</span>
+    <span class="who">
+      <strong>{{ p.name }}</strong>
+      <span class="sub"><span>{{ p.team }}</span>
+      {% if p.health == 'out' %}<span class="flag">{{ p.status }}</span>{% elif p.health == 'unknown' %}<span>Status unbekannt</span>{% endif %}
+      {% if market and p.own %}<span class="mine">Dein Spieler</span>{% endif %}</span>
+    </span>
+    {{ sparkline(p.history) }}
+    <span class="num">
+      <strong class="{{ p.forecast|trend }}">{{ p.forecast|money(true) }}</strong>
+      <span class="sub">{{ p.mv|money }}</span>
+    </span>
+    {% if market %}
+    <span class="offer">
+      <span>Preis <b>{{ p.price|money }}</b>{% if p.premium_pct is not none and p.premium_pct|round(1) != 0 %} ({{ p.premium_pct|percent }} zum Marktwert){% endif %}</span>
+      {% if p.expires_at %}<time class="{{ 'soon' if p.ends_before_update }}" data-expires="{{ p.expires_at }}">bis {{ p.expires_at|clock }}</time>{% endif %}
+    </span>
+    {% endif %}
+  </summary>
+  <div class="more">
+    {% if p.note %}<p class="note">{{ p.note }}</p>{% endif %}
+    {% if p.history|length > 1 %}
+    <figure>
+      {{ sparkline(p.history, 320, 72, 4) }}
+      <figcaption><span>Letzte {{ p.history|length }} Tage</span><span>Tief {{ p.history|min|money }}</span><span>Hoch {{ p.history|max|money }}</span></figcaption>
+    </figure>
+    {% endif %}
+    <dl>
+      {{ fact('Marktwert', p.mv|euro) }}
+      {{ fact('Prognose', p.forecast|euro(true), p.forecast|trend) }}
+      {{ fact('Prognose in Prozent', p.forecast_pct|percent, p.forecast|trend) }}
+      {{ fact('Letzte Änderung', p.yesterday|euro(true), p.yesterday|trend) }}
+      {% if p.week is not none %}{{ fact('In 7 Tagen', p.week|euro(true), p.week|trend) }}{% endif %}
+      {% if market %}{{ fact('Preis', p.price|euro) }}{% if p.seller %}{{ fact('Verkäufer', p.seller) }}{% endif %}{% endif %}
+      {% if p.profit is defined and p.profit is not none %}{{ fact('Gewinn seit Kauf', p.profit|euro(true), p.profit|trend) }}{% endif %}
+      {% if p.average_points is defined and p.average_points is not none %}{{ fact('Punkte im Schnitt', p.average_points|round|int) }}{% endif %}
+      {{ fact('Punkte im letzten Spiel', p.points|round|int if p.points is not none else 'k. A.') }}
+      {% if p.days_to_next is not none and p.days_to_next >= 0 %}{{ fact('Tage bis zum Spiel', p.days_to_next|int) }}{% endif %}
+      {% if p.start_level is not none %}{{ fact('Startelf-Stufe laut Kickbase', p.start_level|int) }}{% endif %}
+      {{ fact('Status', p.status) }}
+    </dl>
+  </div>
+</details>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#171a23">
+<title>KickAdvisor</title>
+<style>
+{{ font_css }}
+:root{--ground:#171a23;--surface:#20242f;--raised:#2c3140;--line:#363c4d;--text:#f3f5f9;--muted:#a4abbd;
+--accent:#ff5a1f;--up:#41d98d;--down:#ff7a8e;--warn:#ffc24b;--pitch:#1d5a3f;--pitch2:#1a5239}
+*{box-sizing:border-box;margin:0}
+html{background:var(--ground);color:var(--text);font:500 16px/1.35 Barlow,"Arial Narrow",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{max-width:1120px;margin:0 auto;padding:0 max(14px,env(safe-area-inset-right)) calc(88px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+strong,b,h1,h2,h3{font-weight:700}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--muted)}
+svg.line{width:64px;height:26px;overflow:visible}
+svg.line polyline{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+
+header{display:flex;align-items:center;gap:12px;padding:calc(16px + env(safe-area-inset-top)) 0 14px}
+header h1{font-size:24px;line-height:1.1}
+header p{color:var(--muted);font-size:15px}
+header>div{flex:1}
+#refresh{background:var(--accent);color:#1b0b04;border:0;border-radius:10px;padding:0 16px;min-height:44px;font-weight:700;cursor:pointer}
+#refresh:disabled{background:var(--raised);color:var(--muted);cursor:default}
+.notice{background:var(--surface);border-left:4px solid var(--warn);padding:10px 14px;margin-bottom:12px}
+#status:empty{display:none}
+
+.club{display:grid;grid-template-columns:1fr 1fr;gap:2px;border-radius:14px;overflow:hidden;margin-bottom:8px}
+.club div{background:var(--surface);padding:11px 14px}
+.club dt{color:var(--muted);font-size:15px}
+.club dd{margin:0;font-size:22px;font-weight:700;line-height:1.2}
+.club dd.up,.club dd.down{font-size:22px}
+
+nav{position:fixed;z-index:5;left:0;right:0;bottom:0;display:flex;background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+html:not(.js) nav,html:not(.js) .tools{display:none}
+nav button{flex:1;background:none;border:0;border-top:3px solid transparent;min-height:60px;color:var(--muted);font-weight:700;font-size:17px;cursor:pointer}
+nav button[aria-selected=true]{color:var(--text);border-top-color:var(--accent)}
+.js section[hidden]{display:none}
+section{padding-top:14px}
+section>h2{font-size:26px;line-height:1.15}
+section>h2+p{color:var(--muted);margin:2px 0 12px;max-width:62ch}
+.anchor[hidden],.player[hidden],.empty[hidden]{display:none}
+.empty{background:var(--surface);border-radius:12px;padding:18px;color:var(--muted)}
+
+.tools{display:flex;flex-wrap:wrap;gap:6px 8px;margin-bottom:12px}
+.tools select,.tools input[type=search]{background:var(--surface);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;flex:1 1 140px;min-width:0;font-size:16px}
+.chips{display:flex;gap:8px;flex:1 1 100%;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:3px 14px}
+.chips::-webkit-scrollbar{display:none}
+.chips>*{flex:none!important}
+.tools label{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 13px;cursor:pointer;color:var(--muted)}
+.tools label:has(:checked){background:var(--text);color:var(--ground);border-color:var(--text)}
+.tools label:has(:focus-visible){outline:3px solid var(--accent);outline-offset:2px}
+.tools label input{position:absolute;opacity:0;pointer-events:none}
+
+.list{display:grid;gap:2px;border-radius:14px;overflow:hidden;align-items:start}
+.player{background:var(--surface)}
+.player[open]{background:var(--raised)}
+.player summary{display:grid;grid-template-columns:44px minmax(0,1fr) 64px minmax(82px,auto);gap:4px 11px;align-items:center;padding:11px 14px;cursor:pointer;list-style:none}
+.player summary::-webkit-details-marker{display:none}
+.pos{width:44px;height:34px;display:grid;place-items:center;font-weight:700;font-size:15px;border-radius:5px 5px 9px 9px;background:var(--raised);border-top:4px solid}
+.player[open] .pos{background:var(--ground)}
+.pos-tw{color:#ffc24b}.pos-abw{color:#6fb7ff}.pos-mf{color:#c7a2ff}.pos-ang{color:#ff8d62}
+.who strong,.num strong{display:block;font-size:19px;line-height:1.2}
+.who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{color:var(--muted);font-size:15px;display:flex;flex-wrap:wrap;gap:0 9px}
+.flag{color:var(--warn)}.mine{color:var(--text)}
+.num{text-align:right;white-space:nowrap}.num .sub{justify-content:flex-end}
+.offer{grid-column:2/-1;display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;font-size:15px;color:var(--muted)}
+.offer b{color:var(--text)}
+.offer time.soon{color:var(--accent);font-weight:700}
+.more{padding:2px 14px 16px}
+.more .note{color:var(--warn);margin-bottom:10px}
+.more figure{margin:0 0 12px}
+.more svg.line{width:100%;height:72px;display:block}
+.more figcaption{display:flex;justify-content:space-between;gap:10px;color:var(--muted);font-size:15px;margin-top:4px}
+.more dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px 14px}
+.more dt{color:var(--muted);font-size:15px}
+.more dd{margin:0;font-size:18px;font-weight:700}
+
+.pitch{position:relative;border-radius:14px;overflow:hidden;padding:20px 6px 16px;margin-bottom:18px;display:grid;gap:18px;
+background:repeating-linear-gradient(var(--pitch) 0 56px,var(--pitch2) 56px 112px)}
+.pitch::before{content:"";position:absolute;inset:8px;border:2px solid #ffffff2e;border-radius:4px}
+.pitch::after{content:"";position:absolute;left:50%;bottom:8px;width:46%;height:74px;transform:translateX(-50%);border:2px solid #ffffff2e}
+.row{position:relative;z-index:1;display:flex;flex-wrap:wrap;justify-content:center;gap:12px 4px}
+.token{width:76px;text-align:center;text-decoration:none;color:inherit;line-height:1.15}
+.token i{font-style:normal;font-weight:700;display:grid;place-items:center;width:42px;height:42px;margin:0 auto 4px;border-radius:50%;background:var(--ground);border:3px solid var(--up)}
+.token.down i{border-color:var(--down)}.token.flat i{border-color:var(--muted)}
+.token b{display:block;color:#fff;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.token span{display:inline-block;background:var(--ground);border-radius:5px;padding:1px 6px;font-size:14px;font-weight:700;margin-top:2px;white-space:nowrap}
+.token.out i{background:var(--warn);color:#2a1c00}
+
+.managers{list-style:none;padding:0;display:grid;gap:2px;border-radius:14px;overflow:hidden}
+.managers li{background:var(--surface);padding:12px 14px}
+.managers li.own{background:var(--raised)}
+.managers .top{display:flex;justify-content:space-between;gap:12px;font-size:19px}
+.managers .top strong{overflow-wrap:anywhere}
+.managers .top b{white-space:nowrap}
+.bar{height:8px;background:var(--ground);border-radius:4px;margin:7px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--muted);border-radius:4px}
+.own .bar i{background:var(--accent)}
+.managers .sub{justify-content:space-between}
+footer{color:var(--muted);font-size:15px;padding:22px 0;max-width:70ch}
+@media(min-width:860px){
+body{padding-bottom:40px}
+.club{grid-template-columns:repeat(4,1fr)}
+nav{position:sticky;top:0;bottom:auto;border:0;background:var(--ground);padding:0}
+nav button{flex:none;padding:0 22px;min-height:52px;border-top:0;border-bottom:3px solid transparent}
+nav button[aria-selected=true]{border-bottom-color:var(--accent)}
+.list{grid-template-columns:1fr 1fr}
+.token{width:104px}
+.chips{flex:0 1 auto;margin:0;padding:0}
+}
+@media(max-width:359px){.player summary{grid-template-columns:44px minmax(0,1fr) auto}.player summary>svg{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>KickAdvisor</h1><p>Stand {{ r.generated_at|clock }}, Marktwerte vom {{ r.data_date|day }}</p></div>
+  {% if live %}<button id="refresh" type="button">Aktualisieren</button>{% endif %}
+</header>
+{% if live %}<p class="notice" id="status" role="status"></p>{% endif %}
+{% if r.failed %}<p class="notice">Kickbase hat diese Daten nicht geliefert: {{ r.failed|join(', ') }}. {{ 'Aktualisiere später noch einmal.' if live else 'Starte den Lauf später noch einmal.' }}</p>{% endif %}
+
+<dl class="club">
+  {% if r.own %}
+  <div><dt>Kontostand</dt><dd>{{ r.own.budget|money }}</dd></div>
+  <div><dt>Höchstens verfügbar</dt><dd>{{ r.own.available|money }}</dd></div>
+  {% endif %}
+  <div><dt>Kaderwert</dt><dd>{{ r.squad_value|money }}</dd></div>
+  <div><dt>Prognose Kader</dt><dd class="{{ r.squad_forecast|trend }}">{{ r.squad_forecast|money(true) }}</dd></div>
+</dl>
+
+<nav role="tablist" aria-label="Bereiche">
+  <button role="tab" id="tab-markt" aria-controls="markt" aria-selected="true">Markt</button>
+  <button role="tab" id="tab-kader" aria-controls="kader" aria-selected="false">Kader</button>
+  <button role="tab" id="tab-manager" aria-controls="manager" aria-selected="false">Manager</button>
+</nav>
+
+<main>
+<section id="markt" role="tabpanel" aria-labelledby="tab-markt">
+  <h2>Transfermarkt</h2>
+  <p>Die Prognose gilt für das nächste Update am {{ r.next_update|clock }}. Angebote in Orange enden vorher, der Käufer nimmt die Änderung also noch mit.</p>
+  <div class="tools" data-for="markt-liste">
+    <input type="search" placeholder="Spieler oder Verein" aria-label="Spieler oder Verein suchen">
+    <select data-sort aria-label="Sortieren">
+      <option value="forecast">Höchste Prognose</option><option value="pct">Prognose in Prozent</option>
+      <option value="expires">Endet zuerst</option><option value="price">Günstigster Preis</option><option value="mv">Höchster Marktwert</option>
+    </select>
+    <div class="chips">
+    <select data-pos aria-label="Position">
+      <option value="">Alle Positionen</option><option value="TW">Tor</option><option value="ABW">Abwehr</option><option value="MF">Mittelfeld</option><option value="ANG">Angriff</option>
+    </select>
+    <label><input type="checkbox" data-filter="fit">Nur fitte</label>
+    <label><input type="checkbox" data-filter="soon">Endet vor dem Update</label>
+    {% if r.own %}<label><input type="checkbox" data-filter="budget">Bezahlbar</label>{% endif %}
+    </div>
+  </div>
+  <div class="list" id="markt-liste">
+    {% for p in r.market %}{{ player(p, true) }}{% endfor %}
+  </div>
+  <p class="empty" {% if r.market %}hidden{% endif %}>{{ 'Kein Spieler passt zu den Filtern.' if r.market else 'Gerade steht kein Spieler mit Prognose auf dem Markt.' }}</p>
+</section>
+
+<section id="kader" role="tabpanel" aria-labelledby="tab-kader">
+  <h2>Dein Kader</h2>
+  <p>Alle Spieler nach Position, nicht deine Aufstellung. Gelb heißt: Kickbase meldet Verletzung, Sperre oder Fehlen.</p>
+  {% if r.squad %}
+  <div class="pitch">
+    {% for pos in ['ANG', 'MF', 'ABW', 'TW'] %}
+    {% set line = r.squad|selectattr('position', 'equalto', pos)|list %}
+    {% if line %}<div class="row">
+      {% for p in line %}<a class="token {{ p.forecast|trend }}{{ ' out' if p.health == 'out' }}" href="#p{{ p.id }}"><i aria-hidden="true">{{ (p.first_name[:1] ~ p.name[:1])|upper }}</i><b>{{ p.name }}</b><span class="{{ p.forecast|trend }}">{{ p.forecast|money(true) }}</span></a>{% endfor %}
+    </div>{% endif %}
+    {% endfor %}
+  </div>
+  <div class="tools" data-for="kader-liste">
+    <select data-sort aria-label="Sortieren">
+      <option value="forecast">Höchste Prognose</option><option value="falling">Größter Verlust zuerst</option><option value="mv">Höchster Marktwert</option>
+    </select>
+    <select data-pos aria-label="Position">
+      <option value="">Alle Positionen</option><option value="TW">Tor</option><option value="ABW">Abwehr</option><option value="MF">Mittelfeld</option><option value="ANG">Angriff</option>
+    </select>
+  </div>
+  <div class="list" id="kader-liste">
+    {% for p in r.squad %}<div class="anchor" id="p{{ p.id }}">{{ player(p, false) }}</div>{% endfor %}
+  </div>
+  <p class="empty" hidden>Auf dieser Position hast du keinen Spieler.</p>
+  {% else %}<p class="empty">Für deinen Kader liegen keine Daten vor.</p>{% endif %}
+</section>
+
+<section id="manager" role="tabpanel" aria-labelledby="tab-manager">
+  <h2>Manager</h2>
+  <p>So viel kann jeder höchstens ausgeben, wenn er sein Konto bis zum erlaubten Minus überzieht. Dein Kontostand ist exakt, alle anderen sind geschätzt.</p>
+  {% if r.managers %}
+  {% set top = r.managers|map(attribute='available')|max %}
+  <ol class="managers">
+    {% for m in r.managers %}
+    <li class="{{ 'own' if m.own }}">
+      <div class="top"><strong>{{ m.name }}{{ ' (du)' if m.own }}</strong><b>{{ m.available|money }}</b></div>
+      <div class="bar" aria-hidden="true"><i style="width:{{ [[m.available / top * 100, 0]|max, 100]|min|round(1) if top > 0 else 0 }}%"></i></div>
+      <div class="sub"><span>Konto {{ m.budget|money }}</span><span>Teamwert {{ m.team_value|money }}</span><span>{{ '{:,}'.format(m.points)|replace(',', '.') }} Punkte</span></div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}<p class="empty">Für die Manager liegen keine Daten vor.</p>{% endif %}
+</section>
+</main>
+
+<footer>
+  {% if r.metrics %}Im Test vom {{ r.metrics.from|day }} bis {{ r.metrics.to|day }} lag die Prognose im Schnitt {{ r.metrics.mae|money }} daneben.
+  {% if r.metrics.buy_hit is not none %}Sagte sie mehr als 5 Tsd. Gewinn voraus, stieg der Marktwert in {{ r.metrics.buy_hit|round|int }} % der Fälle.{% endif %}{% endif %}
+  KickAdvisor ist ein privates Werkzeug und gehört nicht zu Kickbase.
+</footer>
+
+<script>
+(() => {
+  const root = document.documentElement, $$ = (s, e = document) => [...e.querySelectorAll(s)];
+  root.classList.add('js');
+  const store = {get: k => { try { return localStorage.getItem('kick-' + k) } catch { return null } },
+                 set: (k, v) => { try { localStorage.setItem('kick-' + k, v) } catch {} }};
+
+  const tabs = $$('[role=tab]');
+  function show(id, focus) {
+    tabs.forEach(t => {
+      const on = t.getAttribute('aria-controls') === id;
+      t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      if (on && focus) t.focus();
+    });
+    store.set('tab', id);
+  }
+  tabs.forEach((t, i) => {
+    t.onclick = () => { show(t.getAttribute('aria-controls')); scrollTo(0, 0); };
+    t.onkeydown = e => {
+      const step = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+      if (step) show(tabs[(i + step + tabs.length) % tabs.length].getAttribute('aria-controls'), true);
+    };
+  });
+  const last = store.get('tab');
+  show(tabs.some(t => t.getAttribute('aria-controls') === last) ? last : 'markt');
+
+  const available = {{ (r.own.available if r.own else 0)|tojson }}, update = Date.parse({{ r.next_update|tojson }});
+  const num = v => v === '' || v == null ? Infinity : +v;
+  const ends = d => d.expires ? Date.parse(d.expires) : Infinity;
+  const order = {
+    forecast: (a, b) => b.forecast - a.forecast, falling: (a, b) => a.forecast - b.forecast,
+    pct: (a, b) => b.pct - a.pct, mv: (a, b) => b.mv - a.mv,
+    price: (a, b) => num(a.price) - num(b.price) || 0, expires: (a, b) => (ends(a) === ends(b) ? 0 : ends(a) - ends(b)),
+  };
+  $$('.tools').forEach(tools => {
+    const list = document.getElementById(tools.dataset.for), empty = list.nextElementSibling;
+    const items = $$('.player', list).map(p => ({p, box: p.closest('.anchor') || p, d: p.dataset}));
+    const sort = tools.querySelector('[data-sort]'), pos = tools.querySelector('[data-pos]'), search = tools.querySelector('[type=search]');
+    const on = f => tools.querySelector(`[data-filter=${f}]`)?.checked;
+    function apply() {
+      const text = (search?.value || '').trim().toLowerCase();
+      let visible = 0;
+      items.sort((a, b) => order[sort.value](a.d, b.d)).forEach(({box, d}) => {
+        const ok = (!pos.value || d.pos === pos.value) && d.name.includes(text) && (!on('fit') || d.health === 'fit')
+          && (!on('soon') || ends(d) < update) && (!on('budget') || num(d.price) <= available);
+        box.hidden = !ok; visible += ok; list.append(box);
+      });
+      if (items.length) empty.hidden = visible > 0;
+    }
+    tools.addEventListener('input', apply);
+    apply();
+  });
+
+  $$('.token').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    const box = document.querySelector(a.getAttribute('href')), pos = document.querySelector('[data-for=kader-liste] [data-pos]');
+    if (box.hidden) { pos.value = ''; pos.dispatchEvent(new Event('input', {bubbles: true})); }
+    const p = box.firstElementChild; p.open = true;
+    p.scrollIntoView({block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'});
+    p.firstElementChild.focus({preventScroll: true});
+  });
+
+  function countdown() {
+    $$('time[data-expires]').forEach(t => {
+      const min = Math.floor((Date.parse(t.dataset.expires) - Date.now()) / 6e4);
+      t.textContent = min < 0 ? 'Abgelaufen' : min < 60 ? `noch ${min} Min.` : min < 2880 ? `noch ${Math.floor(min / 60)} Std. ${min % 60} Min.` : `noch ${Math.floor(min / 1440)} Tage`;
+    });
+  }
+  countdown(); setInterval(countdown, 30000);
+{% if live %}
+
+  const button = document.getElementById('refresh'), status = document.getElementById('status');
+  const shown = {{ r.generated_at|tojson }};
+  async function poll() {
+    try {
+      const s = await (await fetch('api/status', {cache: 'no-store'})).json();
+      button.disabled = s.running;
+      status.textContent = s.running ? s.step : s.error || '';
+      if (s.running) return setTimeout(poll, 1500);
+      if (s.generated_at && s.generated_at !== shown) location.reload();
+    } catch { button.disabled = false; status.textContent = 'KickAdvisor antwortet nicht. Prüfe in Home Assistant, ob die App läuft.'; }
+  }
+  button.onclick = async () => {
+    button.disabled = true; status.textContent = 'Aktualisierung startet.';
+    try { await fetch('api/refresh', {method: 'POST'}); } catch {}
+    poll();
+  };
+  poll();
+{% endif %}
+})();
+</script>
+</body>
+</html>

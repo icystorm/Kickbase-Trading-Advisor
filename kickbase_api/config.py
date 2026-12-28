@@ -9,7 +9,7 @@ def get_json_with_token(url, token):
     headers = {"Authorization": f"Bearer {token}"}
     # The API answers 429 when too many requests arrive; wait and retry
     for attempt in range(6):
-        resp = requests.get(url, headers=headers)
+        resp = requests.get(url, headers=headers, timeout=30)
         if resp.status_code != 429:
             break
         wait = resp.headers.get("Retry-After", "")

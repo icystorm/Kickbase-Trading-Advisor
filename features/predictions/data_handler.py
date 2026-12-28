@@ -9,11 +9,14 @@ from zoneinfo import ZoneInfo
 import concurrent.futures
 import pandas as pd
 import sqlite3
+import os
+
+DB_PATH = os.getenv("KICK_DB", "player_data_total.db")
 
 def create_player_data_table():
     """Create the player_data_1d table in the SQLite database if it doesn't exist"""
 
-    conn = sqlite3.connect("player_data_total.db")
+    conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -51,7 +54,7 @@ def check_if_data_reload_needed():
     today_date = now.date()
 
     # Get nearest entry to today where mv is null
-    with sqlite3.connect("player_data_total.db") as conn:
+    with sqlite3.connect(DB_PATH) as conn:
         cursor = conn.cursor()
 
         # Get the most recent date where mv is NULL
@@ -156,9 +159,23 @@ def save_player_data_to_db(token, competition_ids, last_mv_values, last_pfm_valu
 
                 return merged_df
 
+            def process_player_safely(player_id):
+                try:
+                    return process_player(player_id)
+                except Exception as e:
+                    print(f"Warning: Skipping player {player_id}: {type(e).__name__}")
+                    return None
+
             # Use ThreadPoolExecutor to parallelize player fetching
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-                comp_dfs = list(executor.map(process_player, players))
+                comp_dfs = list(executor.map(process_player_safely, players))
+
+            # A few broken players are fine, a mostly failed download is not
+            failed = sum(df is None for df in comp_dfs)
+            if failed:
+                print(f"Warning: {failed} of {len(players)} players could not be loaded.")
+            if failed > len(players) * 0.1:
+                raise RuntimeError(f"{failed} of {len(players)} players could not be loaded from Kickbase")
             
             comp_final_df = pd.concat(
                 [df.dropna(how="all", axis=1) for df in comp_dfs if df is not None and not df.empty],
@@ -176,13 +193,13 @@ def save_player_data_to_db(token, competition_ids, last_mv_values, last_pfm_valu
         )
 
         # Save to SQLite
-        with sqlite3.connect("player_data_total.db") as conn:
+        with sqlite3.connect(DB_PATH) as conn:
             final_df.to_sql("player_data_1d", conn, if_exists="replace", index=False)
 
 def load_player_data_from_db():
     """Load player data from SQLite database into a dataframe"""
     
-    conn = sqlite3.connect("player_data_total.db")
+    conn = sqlite3.connect(DB_PATH)
     df = pd.read_sql("SELECT * FROM player_data_1d", conn)
     conn.close()
 
